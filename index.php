@@ -4,8 +4,13 @@ session_start();
 // Configuration
 $configFile = __DIR__ . '/conf/config.json';
 $contentDir = __DIR__ . '/content/';
-$allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'txt'];
+$allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'txt', 'env', 'json'];
 $maxFileSize = 10 * 1024 * 1024; // 10MB
+
+// Get current directory path
+$currentPath = isset($_GET['path']) ? $_GET['path'] : '';
+$currentPath = trim($currentPath, '/');
+$currentFullPath = $contentDir . ($currentPath ? $currentPath . '/' : '');
 
 // Load configuration
 function loadConfig() {
@@ -72,30 +77,67 @@ if (isset($_GET['logout'])) {
     exit;
 }
 
-// Handle file deletion
+// Handle folder creation
+if (isset($_POST['create_folder']) && isset($_SESSION['logged_in'])) {
+    if (isset($_POST['foldername']) && !empty($_POST['foldername'])) {
+        $folderName = trim($_POST['foldername']);
+        
+        // Sanitize folder name
+        $safeFolderName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $folderName);
+        $folderPath = $currentFullPath . $safeFolderName;
+        
+        // Check if folder already exists
+        if (file_exists($folderPath)) {
+            $_SESSION['message'] = ['type' => 'error', 'text' => 'Folder already exists'];
+        } else {
+            if (mkdir($folderPath, 0755, true)) {
+                $_SESSION['message'] = ['type' => 'success', 'text' => 'Folder created successfully!'];
+            } else {
+                $_SESSION['message'] = ['type' => 'error', 'text' => 'Failed to create folder'];
+            }
+        }
+    } else {
+        $_SESSION['message'] = ['type' => 'error', 'text' => 'No folder name specified'];
+    }
+    $redirectPath = $currentPath ? '?path=' . urlencode($currentPath) : 'index.php';
+    header('Location: ' . $redirectPath);
+    exit;
+}
+
+// Handle file/folder deletion
 if (isset($_POST['delete']) && isset($_SESSION['logged_in'])) {
     if (isset($_POST['filename']) && !empty($_POST['filename'])) {
         $filename = $_POST['filename'];
+        $isFolder = isset($_POST['is_folder']) && $_POST['is_folder'] === '1';
         
-        // Security: Only allow deletion of files in content directory
+        // Security: Only allow deletion of files/folders in content directory
         // Prevent directory traversal attacks
         $safeName = basename($filename);
-        $filePath = $contentDir . $safeName;
+        $targetPath = $currentFullPath . $safeName;
         
-        // Check if file exists and is within content directory
-        if (file_exists($filePath) && strpos(realpath($filePath), realpath($contentDir)) === 0) {
-            if (unlink($filePath)) {
-                $_SESSION['message'] = ['type' => 'success', 'text' => 'File deleted successfully!'];
+        // Check if file/folder exists and is within content directory
+        if (file_exists($targetPath) && strpos(realpath($targetPath), realpath($contentDir)) === 0) {
+            if ($isFolder) {
+                if (rmdir($targetPath)) {
+                    $_SESSION['message'] = ['type' => 'success', 'text' => 'Folder deleted successfully!'];
+                } else {
+                    $_SESSION['message'] = ['type' => 'error', 'text' => 'Failed to delete folder (make sure it\'s empty)'];
+                }
             } else {
-                $_SESSION['message'] = ['type' => 'error', 'text' => 'Failed to delete file'];
+                if (unlink($targetPath)) {
+                    $_SESSION['message'] = ['type' => 'success', 'text' => 'File deleted successfully!'];
+                } else {
+                    $_SESSION['message'] = ['type' => 'error', 'text' => 'Failed to delete file'];
+                }
             }
         } else {
-            $_SESSION['message'] = ['type' => 'error', 'text' => 'File not found or access denied'];
+            $_SESSION['message'] = ['type' => 'error', 'text' => 'File/folder not found or access denied'];
         }
     } else {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'No filename specified'];
     }
-    header('Location: index.php');
+    $redirectPath = $currentPath ? '?path=' . urlencode($currentPath) : 'index.php';
+    header('Location: ' . $redirectPath);
     exit;
 }
 
@@ -143,7 +185,7 @@ if (isset($_POST['upload']) && isset($_SESSION['logged_in'])) {
         if (in_array($fileExt, $allowedExtensions)) {
             if ($fileSize <= $maxFileSize) {
                 $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $fileName);
-                $destination = $contentDir . $safeName;
+                $destination = $currentFullPath . $safeName;
                 
                 // Handle duplicate files
                 $counter = 1;
@@ -151,8 +193,8 @@ if (isset($_POST['upload']) && isset($_SESSION['logged_in'])) {
                 $extension = pathinfo($safeName, PATHINFO_EXTENSION);
                 
                 while (file_exists($destination)) {
-                    $safeName = $originalName . '_' . $counter . '.' . $extension;
-                    $destination = $contentDir . $safeName;
+                    $safeName = $originalName . '_' . $counter . ($extension ? '.' . $extension : '');
+                    $destination = $currentFullPath . $safeName;
                     $counter++;
                 }
                 
@@ -170,31 +212,45 @@ if (isset($_POST['upload']) && isset($_SESSION['logged_in'])) {
     } else {
         $_SESSION['message'] = ['type' => 'error', 'text' => 'No file selected or upload error'];
     }
-    header('Location: index.php');
+    $redirectPath = $currentPath ? '?path=' . urlencode($currentPath) : 'index.php';
+    header('Location: ' . $redirectPath);
     exit;
 }
 
-// Get list of files
-function getFiles($dir) {
-    $files = [];
+// Get list of files and folders
+function getFilesAndFolders($dir) {
+    $items = ['folders' => [], 'files' => []];
     if (is_dir($dir)) {
-        $items = scandir($dir);
-        foreach ($items as $item) {
-            if ($item !== '.' && $item !== '..' && is_file($dir . $item)) {
-                $files[] = [
-                    'name' => $item,
-                    'size' => filesize($dir . $item),
-                    'modified' => filemtime($dir . $item),
-                    'extension' => strtolower(pathinfo($item, PATHINFO_EXTENSION))
-                ];
+        $scanItems = scandir($dir);
+        foreach ($scanItems as $item) {
+            if ($item !== '.' && $item !== '..') {
+                $fullPath = $dir . $item;
+                if (is_dir($fullPath)) {
+                    $items['folders'][] = [
+                        'name' => $item,
+                        'modified' => filemtime($fullPath)
+                    ];
+                } else {
+                    $items['files'][] = [
+                        'name' => $item,
+                        'size' => filesize($fullPath),
+                        'modified' => filemtime($fullPath),
+                        'extension' => strtolower(pathinfo($item, PATHINFO_EXTENSION))
+                    ];
+                }
             }
         }
     }
-    // Sort by modification time (newest first)
-    usort($files, function($a, $b) {
+    
+    // Sort folders and files by name
+    usort($items['folders'], function($a, $b) {
+        return strcmp($a['name'], $b['name']);
+    });
+    usort($items['files'], function($a, $b) {
         return $b['modified'] - $a['modified'];
     });
-    return $files;
+    
+    return $items;
 }
 
 function formatFileSize($bytes) {
@@ -215,9 +271,25 @@ function getFileIcon($extension) {
         'svg' => '🎨',
         'jpg' => '🖼️', 'jpeg' => '🖼️', 'png' => '🖼️', 'gif' => '🖼️', 'webp' => '🖼️',
         'md' => '📝',
-        'txt' => '📄'
+        'txt' => '📄',
+        'env' => '⚙️',
+        'json' => '🔧'
     ];
     return $icons[$extension] ?? '📁';
+}
+
+function getBreadcrumbs($currentPath) {
+    $breadcrumbs = [];
+    if (!empty($currentPath)) {
+        $parts = explode('/', $currentPath);
+        $path = '';
+        foreach ($parts as $part) {
+            $path .= $part;
+            $breadcrumbs[] = ['name' => $part, 'path' => $path];
+            $path .= '/';
+        }
+    }
+    return $breadcrumbs;
 }
 ?>
 <!DOCTYPE html>
@@ -308,37 +380,101 @@ function getFileIcon($extension) {
             <div class="upload-section">
                 <h2>Upload Files</h2>
                 <p class="upload-info">
-                    Allowed types: HTML, SVG, Images (JPG, PNG, GIF, WebP), Markdown, Text files<br>
+                    Allowed types: HTML, SVG, Images (JPG, PNG, GIF, WebP), Markdown, Text files, ENV, JSON<br>
                     Maximum size: 10MB per file
                 </p>
                 
+                <!-- Breadcrumbs -->
+                <?php if (!empty($currentPath)): ?>
+                    <div class="breadcrumbs">
+                        <a href="index.php">📁 Home</a>
+                        <?php foreach (getBreadcrumbs($currentPath) as $crumb): ?>
+                            <span class="separator"> / </span>
+                            <a href="?path=<?php echo urlencode($crumb['path']); ?>"><?php echo htmlspecialchars($crumb['name']); ?></a>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+                
+                <!-- Create Folder Section -->
+                <div class="folder-section">
+                    <h3>Create New Folder</h3>
+                    <form method="post" class="folder-form">
+                        <input type="text" name="foldername" placeholder="Enter folder name" required>
+                        <button type="submit" name="create_folder" class="folder-btn">Create Folder</button>
+                    </form>
+                </div>
+                
                 <form method="post" enctype="multipart/form-data" class="upload-form" id="uploadForm">
                     <div class="file-input-wrapper">
-                        <input type="file" name="file" id="fileInput" accept=".html,.svg,.jpg,.jpeg,.png,.gif,.webp,.md,.txt;.json" required>
+                        <input type="file" name="file" id="fileInput" accept=".html,.svg,.jpg,.jpeg,.png,.gif,.webp,.md,.txt,.env,.json" required>
                         <label for="fileInput" class="file-input-label">
                             <span class="file-input-text">Choose File</span>
                             <span class="file-input-button">Browse</span>
                         </label>
                     </div>
+                    <?php if (!empty($currentPath)): ?>
+                        <input type="hidden" name="path" value="<?php echo htmlspecialchars($currentPath); ?>">
+                    <?php endif; ?>
                     <button type="submit" name="upload" class="upload-btn">Upload File</button>
                 </form>
             </div>
             
-            <!-- Files List -->
+            <!-- Files and Folders List -->
             <div class="files-section">
-                <h2>Uploaded Files</h2>
+                <h2><?php echo $currentPath ? 'Contents of /' . htmlspecialchars($currentPath) : 'Files and Folders'; ?></h2>
                 <?php 
-                $files = getFiles($contentDir);
-                if (empty($files)): 
+                $items = getFilesAndFolders($currentFullPath);
+                $hasContent = !empty($items['folders']) || !empty($items['files']);
+                
+                if (!$hasContent): 
                 ?>
-                    <p class="no-files">No files uploaded yet.</p>
+                    <p class="no-files">No files or folders yet.</p>
                 <?php else: ?>
                     <div class="files-grid">
-                        <?php foreach ($files as $file): ?>
+                        <!-- Back button if in subfolder -->
+                        <?php if (!empty($currentPath)): ?>
+                            <?php 
+                            $parentPath = dirname($currentPath);
+                            if ($parentPath === '.') $parentPath = '';
+                            ?>
+                            <div class="file-item folder-item">
+                                <div class="file-icon">⬆️</div>
+                                <div class="file-info">
+                                    <a href="<?php echo $parentPath ? '?path=' . urlencode($parentPath) : 'index.php'; ?>" class="file-name">
+                                        .. (Back)
+                                    </a>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+                        
+                        <!-- Folders -->
+                        <?php foreach ($items['folders'] as $folder): ?>
+                            <div class="file-item folder-item">
+                                <div class="file-icon">📁</div>
+                                <div class="file-info">
+                                    <a href="?path=<?php echo urlencode($currentPath ? $currentPath . '/' . $folder['name'] : $folder['name']); ?>" class="file-name">
+                                        <?php echo htmlspecialchars($folder['name']); ?>
+                                    </a>
+                                    <div class="file-meta">
+                                        <span class="file-date"><?php echo date('M j, Y H:i', $folder['modified']); ?></span>
+                                    </div>
+                                </div>
+                                <div class="file-actions">
+                                    <form method="post" class="delete-form" style="display: inline;" onsubmit="return confirmDelete('<?php echo htmlspecialchars($folder['name'], ENT_QUOTES); ?>')">
+                                        <input type="hidden" name="filename" value="<?php echo htmlspecialchars($folder['name']); ?>">
+                                        <input type="hidden" name="is_folder" value="1">
+                                        <button type="submit" name="delete" class="delete-btn" title="Delete folder">🗑️</button>
+                                    </form>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                        
+                        <!-- Files -->
+                        <?php foreach ($items['files'] as $file): ?>
                             <div class="file-item">
                                 <div class="file-icon"><?php echo getFileIcon($file['extension']); ?></div>
                                 <div class="file-info">
-                                    <a href="<?php echo 'content/' . htmlspecialchars($file['name']); ?>" 
+                                    <a href="<?php echo 'content/' . ($currentPath ? $currentPath . '/' : '') . htmlspecialchars($file['name']); ?>" 
                                        target="_blank" class="file-name">
                                         <?php echo htmlspecialchars($file['name']); ?>
                                     </a>
@@ -348,6 +484,10 @@ function getFileIcon($extension) {
                                     </div>
                                 </div>
                                 <div class="file-actions">
+                                    <a href="<?php echo 'content/' . ($currentPath ? $currentPath . '/' : '') . htmlspecialchars($file['name']); ?>" 
+                                       download="<?php echo htmlspecialchars($file['name']); ?>" 
+                                       class="download-btn" 
+                                       title="Download file">📥</a>
                                     <form method="post" class="delete-form" style="display: inline;" onsubmit="return confirmDelete('<?php echo htmlspecialchars($file['name'], ENT_QUOTES); ?>')">
                                         <input type="hidden" name="filename" value="<?php echo htmlspecialchars($file['name']); ?>">
                                         <button type="submit" name="delete" class="delete-btn" title="Delete file">🗑️</button>
