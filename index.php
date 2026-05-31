@@ -4,7 +4,7 @@ session_start();
 // Configuration
 $configFile = __DIR__ . '/conf/config.json';
 $contentDir = __DIR__ . '/content/';
-$allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'txt', 'env', 'json'];
+$allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'mmd', 'mermaid', 'txt', 'env', 'json', 'xml'];
 $maxFileSize = 10 * 1024 * 1024; // 10MB
 
 // Get current directory path
@@ -270,10 +270,10 @@ function getFileIcon($extension) {
         'html' => '🌐',
         'svg' => '🎨',
         'jpg' => '🖼️', 'jpeg' => '🖼️', 'png' => '🖼️', 'gif' => '🖼️', 'webp' => '🖼️',
-        'md' => '📝',
+        'md' => '📝', 'mmd' => '📊', 'mermaid' => '📊',
         'txt' => '📄',
         'env' => '⚙️',
-        'json' => '🔧'
+        'json' => '🔧', 'xml' => '🧩'
     ];
     return $icons[$extension] ?? '📁';
 }
@@ -380,7 +380,7 @@ function getBreadcrumbs($currentPath) {
             <div class="upload-section">
                 <h2>Upload Files</h2>
                 <p class="upload-info">
-                    Allowed types: HTML, SVG, Images (JPG, PNG, GIF, WebP), Markdown, Text files, ENV, JSON<br>
+                    Allowed types: HTML, SVG, Images (JPG, PNG, GIF, WebP), Markdown (MD, MMD, Mermaid), Text files, ENV, JSON, XML<br>
                     Maximum size: 10MB per file
                 </p>
                 
@@ -406,7 +406,7 @@ function getBreadcrumbs($currentPath) {
                 
                 <form method="post" enctype="multipart/form-data" class="upload-form" id="uploadForm">
                     <div class="file-input-wrapper">
-                        <input type="file" name="file" id="fileInput" accept=".html,.svg,.jpg,.jpeg,.png,.gif,.webp,.md,.txt,.env,.json" required>
+                        <input type="file" name="file" id="fileInput" accept=".html,.svg,.jpg,.jpeg,.png,.gif,.webp,.md,.mmd,.mermaid,.txt,.env,.json,.xml" required>
                         <label for="fileInput" class="file-input-label">
                             <span class="file-input-text">Choose File</span>
                             <span class="file-input-button">Browse</span>
