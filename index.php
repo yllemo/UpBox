@@ -2,44 +2,92 @@
 session_start();
 
 // Configuration
-$configFile = __DIR__ . '/conf/config.json';
+$configFile = __DIR__ . '/config/settings.php';
+$settingsPrefix = "<?php http_response_code(404); exit; __halt_compiler();\n";
 $contentDir = __DIR__ . '/content/';
-$allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'mmd', 'mermaid', 'txt', 'env', 'json', 'xml'];
+$allowedExtensions = [
+    'html', 'htm', 'css', 'js', 'mjs',
+    'json', 'webmanifest', 'xml', 'map', 'wasm',
+    'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'ico',
+    'woff', 'woff2', 'ttf', 'otf',
+    'md', 'mmd', 'mermaid', 'txt', 'env'
+];
+$acceptedFileTypes = '.' . implode(', .', $allowedExtensions);
 $maxFileSize = 10 * 1024 * 1024; // 10MB
-
-// Get current directory path
-$currentPath = isset($_GET['path']) ? $_GET['path'] : '';
-$currentPath = trim($currentPath, '/');
-$currentFullPath = $contentDir . ($currentPath ? $currentPath . '/' : '');
 
 // Load configuration
 function loadConfig() {
-    global $configFile;
-    if (file_exists($configFile)) {
-        $config = json_decode(file_get_contents($configFile), true);
-        return $config ? $config : ['password_hash' => password_hash('admin123', PASSWORD_DEFAULT)];
+    global $configFile, $settingsPrefix;
+    $legacyFile = __DIR__ . '/conf/config.json';
+    $config = null;
+    if (is_file($configFile)) {
+        $contents = file_get_contents($configFile);
+        $config = $contents === false ? null : json_decode(substr($contents, strlen($settingsPrefix)), true);
     }
-    // Create default config if file doesn't exist
-    $defaultConfig = ['password_hash' => password_hash('admin123', PASSWORD_DEFAULT)];
-    saveConfig($defaultConfig);
-    return $defaultConfig;
+
+    if (is_file($legacyFile) && empty($config['legacy_config_migrated'])) {
+        $legacy = json_decode(file_get_contents($legacyFile), true);
+        if (isset($legacy['password_hash']) || isset($legacy['password'])) {
+            $legacy['legacy_config_migrated'] = true;
+            if (saveConfig($legacy)) {
+                @unlink($legacyFile);
+            }
+            $config = $legacy;
+        } elseif ($config === null) {
+            http_response_code(500);
+            exit('Could not read the previous password settings.');
+        }
+    } elseif (!is_file($configFile)) {
+        $config = ['password_hash' => password_hash('admin123', PASSWORD_DEFAULT)];
+        saveConfig($config);
+    }
+
+    if (!isset($config['password_hash']) && !isset($config['password'])) {
+        http_response_code(500);
+        exit('Could not read the password settings.');
+    }
+
+    return $config;
 }
 
-// Save configuration
 function saveConfig($config) {
-    global $configFile;
-    $confDir = dirname($configFile);
-    if (!file_exists($confDir)) {
-        mkdir($confDir, 0755, true);
+    global $configFile, $settingsPrefix;
+    $directory = dirname($configFile);
+    if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
+        return false;
     }
-    file_put_contents($configFile, json_encode($config, JSON_PRETTY_PRINT));
+
+    $temporaryFile = $directory . '/settings-' . bin2hex(random_bytes(16)) . '.php';
+    $contents = $settingsPrefix . json_encode($config, JSON_PRETTY_PRINT);
+    if (file_put_contents($temporaryFile, $contents) === strlen($contents) && rename($temporaryFile, $configFile)) {
+        return true;
+    }
+
+    if (is_file($temporaryFile)) {
+        unlink($temporaryFile);
+    }
+    return false;
 }
 
 $config = loadConfig();
 
-// Create content directory if it doesn't exist
-if (!file_exists($contentDir)) {
+if (!is_dir($contentDir)) {
     mkdir($contentDir, 0755, true);
+}
+
+$path = $_GET['path'] ?? '';
+$currentPath = is_string($path) ? trim($path, '/') : '';
+$contentRoot = realpath($contentDir);
+$currentDirectory = realpath($contentDir . $currentPath);
+if ($contentRoot === false || $currentDirectory === false || !is_dir($currentDirectory) ||
+    ($currentDirectory !== $contentRoot && strpos($currentDirectory, $contentRoot . DIRECTORY_SEPARATOR) !== 0)) {
+    http_response_code(404);
+    exit('Folder not found.');
+}
+$currentFullPath = $currentDirectory . DIRECTORY_SEPARATOR;
+
+if (!isset($_SESSION['upload_token'])) {
+    $_SESSION['upload_token'] = bin2hex(random_bytes(32));
 }
 
 // Handle login
@@ -156,8 +204,9 @@ if (isset($_POST['change_password']) && isset($_SESSION['logged_in'])) {
                 if (strlen($newPassword) >= 6) {
                     // Update password in config
                     $config['password_hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
-                    saveConfig($config);
-                    $_SESSION['message'] = ['type' => 'success', 'text' => 'Password changed successfully!'];
+                    $_SESSION['message'] = saveConfig($config)
+                        ? ['type' => 'success', 'text' => 'Password changed successfully!']
+                        : ['type' => 'error', 'text' => 'Could not save the password settings.'];
                 } else {
                     $_SESSION['message'] = ['type' => 'error', 'text' => 'New password must be at least 6 characters long'];
                 }
@@ -174,47 +223,59 @@ if (isset($_POST['change_password']) && isset($_SESSION['logged_in'])) {
     exit;
 }
 
-// Handle file upload
-if (isset($_POST['upload']) && isset($_SESSION['logged_in'])) {
-    if (isset($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK) {
-        $fileName = $_FILES['file']['name'];
-        $fileSize = $_FILES['file']['size'];
-        $fileTmp = $_FILES['file']['tmp_name'];
-        $fileExt = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
-        
-        if (in_array($fileExt, $allowedExtensions)) {
-            if ($fileSize <= $maxFileSize) {
-                $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $fileName);
-                $destination = $currentFullPath . $safeName;
-                
-                // Handle duplicate files
-                $counter = 1;
-                $originalName = pathinfo($safeName, PATHINFO_FILENAME);
-                $extension = pathinfo($safeName, PATHINFO_EXTENSION);
-                
-                while (file_exists($destination)) {
-                    $safeName = $originalName . '_' . $counter . ($extension ? '.' . $extension : '');
-                    $destination = $currentFullPath . $safeName;
-                    $counter++;
-                }
-                
-                if (move_uploaded_file($fileTmp, $destination)) {
-                    $_SESSION['message'] = ['type' => 'success', 'text' => 'File uploaded successfully!'];
-                } else {
-                    $_SESSION['message'] = ['type' => 'error', 'text' => 'Failed to move uploaded file'];
-                }
-            } else {
-                $_SESSION['message'] = ['type' => 'error', 'text' => 'File size exceeds limit (10MB)'];
-            }
-        } else {
-            $_SESSION['message'] = ['type' => 'error', 'text' => 'File type not allowed'];
-        }
-    } else {
-        $_SESSION['message'] = ['type' => 'error', 'text' => 'No file selected or upload error'];
-    }
-    $redirectPath = $currentPath ? '?path=' . urlencode($currentPath) : 'index.php';
-    header('Location: ' . $redirectPath);
+function uploadResponse($status, $result) {
+    http_response_code($status);
+    header('Content-Type: application/json');
+    echo json_encode($result, JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
+}
+
+// Handle one file from the browser's upload queue.
+if (isset($_POST['upload'])) {
+    $token = $_POST['upload_token'] ?? '';
+    if (!isset($_SESSION['logged_in']) || !is_string($token) || !hash_equals($_SESSION['upload_token'], $token)) {
+        uploadResponse(403, ['message' => 'Sign in again before uploading.']);
+    }
+
+    $file = $_FILES['file'] ?? null;
+    if (!$file || $file['error'] !== UPLOAD_ERR_OK) {
+        uploadResponse(400, ['message' => 'The server did not receive the file. Check the upload size limits.']);
+    }
+
+    $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $file['name']);
+    $extension = strtolower(pathinfo($safeName, PATHINFO_EXTENSION));
+    if (!in_array($extension, $allowedExtensions, true)) {
+        uploadResponse(400, ['message' => 'File type not allowed.']);
+    }
+    if ($file['size'] > $maxFileSize) {
+        uploadResponse(400, ['message' => 'File size exceeds the 10 MB limit.']);
+    }
+
+    $lock = @fopen(dirname($configFile) . '/upload.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) {
+        uploadResponse(500, ['message' => 'Could not lock the upload directory.']);
+    }
+
+    $destination = $currentFullPath . $safeName;
+    $overwrite = $_POST['overwrite'] ?? '';
+    if (is_link($destination) || (file_exists($destination) && !is_file($destination))) {
+        uploadResponse(409, ['message' => 'This name is already in use by a folder or link.']);
+    }
+    if (is_file($destination)) {
+        $digest = hash_file('sha256', $destination);
+        if ($digest === false) {
+            uploadResponse(500, ['message' => 'Could not check the existing file.']);
+        }
+        $version = hash_hmac('sha256', $destination . "\n" . $digest, $token);
+        if (!is_string($overwrite) || !hash_equals($version, $overwrite)) {
+            uploadResponse(409, ['conflict' => $safeName, 'version' => $version]);
+        }
+    }
+    if (!move_uploaded_file($file['tmp_name'], $destination)) {
+        uploadResponse(500, ['message' => 'Could not save the file.']);
+    }
+
+    uploadResponse(200, ['name' => $safeName]);
 }
 
 // Get list of files and folders
@@ -380,7 +441,7 @@ function getBreadcrumbs($currentPath) {
             <div class="upload-section">
                 <h2>Upload Files</h2>
                 <p class="upload-info">
-                    Allowed types: HTML, SVG, Images (JPG, PNG, GIF, WebP), Markdown (MD, MMD, Mermaid), Text files, ENV, JSON, XML<br>
+                    Allowed types: <?php echo htmlspecialchars($acceptedFileTypes); ?><br>
                     Maximum size: 10MB per file
                 </p>
                 
@@ -406,16 +467,17 @@ function getBreadcrumbs($currentPath) {
                 
                 <form method="post" enctype="multipart/form-data" class="upload-form" id="uploadForm">
                     <div class="file-input-wrapper">
-                        <input type="file" name="file" id="fileInput" accept=".html,.svg,.jpg,.jpeg,.png,.gif,.webp,.md,.mmd,.mermaid,.txt,.env,.json,.xml" required>
+                        <input type="file" name="file" id="fileInput" multiple accept="<?php echo htmlspecialchars($acceptedFileTypes); ?>" required>
                         <label for="fileInput" class="file-input-label">
-                            <span class="file-input-text">Choose File</span>
+                            <span class="file-input-text">Choose Files</span>
                             <span class="file-input-button">Browse</span>
                         </label>
                     </div>
                     <?php if (!empty($currentPath)): ?>
                         <input type="hidden" name="path" value="<?php echo htmlspecialchars($currentPath); ?>">
                     <?php endif; ?>
-                    <button type="submit" name="upload" class="upload-btn">Upload File</button>
+                    <input type="hidden" name="upload_token" value="<?php echo htmlspecialchars($_SESSION['upload_token']); ?>">
+                    <button type="submit" name="upload" class="upload-btn">Upload Files</button>
                 </form>
             </div>
             

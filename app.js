@@ -3,6 +3,7 @@ const fileInput = document.getElementById('fileInput');
 const uploadForm = document.getElementById('uploadForm');
 const fileInputLabel = document.querySelector('.file-input-label');
 const fileInputText = document.querySelector('.file-input-text');
+const acceptedFileTypes = new Set(fileInput?.accept.split(',').map(type => type.trim()));
 
 // Initialize app
 document.addEventListener('DOMContentLoaded', function() {
@@ -16,24 +17,16 @@ document.addEventListener('DOMContentLoaded', function() {
         fileInputLabel.addEventListener('drop', handleFileDrop);
     }
     
-    // Form submission handling - temporarily disabled to test
     if (uploadForm) {
-        console.log('Upload form found, but not adding submit listener to test normal submission');
-        
-        // Just add click listener for debugging
-        const submitButton = uploadForm.querySelector('button[type="submit"]');
-        if (submitButton) {
-            console.log('Submit button found, adding click listener');
-            submitButton.addEventListener('click', function(e) {
-                console.log('Submit button clicked!');
-            });
-        } else {
-            console.error('Submit button NOT found!');
+        uploadForm.addEventListener('submit', handleFormSubmit);
+        const summary = sessionStorage.getItem('upboxUploadSummary');
+        if (summary) {
+            sessionStorage.removeItem('upboxUploadSummary');
+            const { message, type } = JSON.parse(summary);
+            showMessage(message, type, false);
         }
-    } else {
-        console.error('Upload form NOT found!');
     }
-    
+
     // Auto-hide messages after 5 seconds
     hideMessagesAfterDelay();
     
@@ -58,50 +51,27 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// File selection handler
-function handleFileSelection(event) {
-    const file = event.target.files[0];
-    updateFileInputDisplay(file);
-}
-
-// Update file input display
-function updateFileInputDisplay(file) {
-    if (file) {
-        const fileSize = formatFileSize(file.size);
-        const fileName = file.name;
-        
-        fileInputText.textContent = `${fileName} (${fileSize})`;
-        fileInputLabel.parentElement.classList.add('file-selected');
-        
-        // Validate file type
-        const allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'txt'];
-        const fileExtension = fileName.split('.').pop().toLowerCase();
-        
-        if (!allowedExtensions.includes(fileExtension)) {
-            showMessage('Invalid file type. Please select a valid file.', 'error');
-            fileInput.value = '';
-            resetFileInputDisplay();
-            return;
-        }
-        
-        // Validate file size (10MB limit)
-        const maxSize = 10 * 1024 * 1024; // 10MB
-        if (file.size > maxSize) {
-            showMessage('File size exceeds 10MB limit.', 'error');
-            fileInput.value = '';
-            resetFileInputDisplay();
-            return;
-        }
-        
-    } else {
+function handleFileSelection() {
+    const files = Array.from(fileInput.files);
+    if (!files.length) {
         resetFileInputDisplay();
+        return;
     }
+
+    const names = files.map(file => file.name).join(', ');
+    fileInputText.textContent = files.length === 1
+        ? `${names} (${formatFileSize(files[0].size)})`
+        : `${files.length} files selected`;
+    fileInputText.title = names;
+    fileInputLabel.parentElement.classList.add('file-selected');
+    previewFile(files.length === 1 ? files[0] : null);
 }
 
-// Reset file input display
 function resetFileInputDisplay() {
-    fileInputText.textContent = 'Choose File';
+    fileInputText.textContent = 'Choose Files';
+    fileInputText.removeAttribute('title');
     fileInputLabel.parentElement.classList.remove('file-selected');
+    previewFile(null);
 }
 
 // Drag and drop handlers
@@ -126,37 +96,89 @@ function handleFileDrop(event) {
     handleDragLeave(event);
     
     const files = event.dataTransfer.files;
-    if (files.length > 0) {
+    if (!fileInput.disabled && files.length > 0) {
         fileInput.files = files;
-        updateFileInputDisplay(files[0]);
+        handleFileSelection();
     }
 }
 
-// Form submission handler
-function handleFormSubmit(event) {
-    console.log('Form submission started');
+async function handleFormSubmit(event) {
+    event.preventDefault();
+    if (fileInput.disabled || !fileInput.files.length) return;
+
+    const files = Array.from(fileInput.files);
     const submitButton = uploadForm.querySelector('button[type="submit"]');
-    
-    if (!fileInput.files || fileInput.files.length === 0) {
-        console.log('No file selected, preventing submission');
-        event.preventDefault();
-        showMessage('Please select a file to upload.', 'error');
+    const issues = [];
+    let uploaded = 0;
+    let skipped = 0;
+
+    fileInput.disabled = true;
+    submitButton.disabled = true;
+    uploadForm.classList.add('uploading');
+
+    for (const [index, file] of files.entries()) {
+        submitButton.textContent = `Uploading ${index + 1} of ${files.length}…`;
+        const validation = validateFile(file);
+        if (!validation.valid) {
+            issues.push(`${file.name}: ${validation.errors.join(', ')}`);
+            continue;
+        }
+
+        try {
+            if (await uploadFile(file)) {
+                uploaded++;
+            } else {
+                skipped++;
+            }
+        } catch (error) {
+            issues.push(`${file.name}: ${error.message}`);
+        }
+    }
+
+    const message = [`Uploaded: ${uploaded}. Skipped: ${skipped}. Failed: ${issues.length}.`, ...issues].join(' ');
+    const type = issues.length ? 'error' : 'success';
+    if (uploaded) {
+        sessionStorage.setItem('upboxUploadSummary', JSON.stringify({ message, type }));
+        window.location.reload();
         return;
     }
-    
-    console.log('File selected:', fileInput.files[0].name, 'Size:', fileInput.files[0].size);
-    
-    // Add uploading class for visual feedback
-    uploadForm.classList.add('uploading');
-    submitButton.disabled = true;
-    submitButton.textContent = 'Uploading...';
-    
-    // Note: The actual upload is handled by PHP, so we don't prevent default here
-    console.log('Form will be submitted to server');
+
+    showMessage(message, type, false);
+    fileInput.value = '';
+    resetFileInputDisplay();
+    fileInput.disabled = false;
+    submitButton.disabled = false;
+    submitButton.textContent = 'Upload Files';
+    uploadForm.classList.remove('uploading');
+}
+
+async function uploadFile(file) {
+    const data = new FormData();
+    data.set('upload', '1');
+    data.set('upload_token', uploadForm.elements.upload_token.value);
+    data.set('file', file);
+
+    while (true) {
+        const response = await fetch(window.location.href, { method: 'POST', body: data });
+        if (!response.headers.get('Content-Type')?.includes('application/json')) {
+            throw new Error('The server rejected the upload. Check your session and the server upload limits.');
+        }
+        const result = await response.json();
+        if (response.status === 409 && result.version) {
+            if (!window.confirm(`"${result.conflict}" already exists. Replace it? Cancel skips this file.`)) {
+                return false;
+            }
+            data.set('overwrite', result.version);
+        } else if (response.ok) {
+            return true;
+        } else {
+            throw new Error(result.message || 'Upload failed.');
+        }
+    }
 }
 
 // Show message function
-function showMessage(message, type) {
+function showMessage(message, type, autoHide = true) {
     // Remove existing messages
     const existingMessages = document.querySelectorAll('.dynamic-message');
     existingMessages.forEach(msg => msg.remove());
@@ -172,6 +194,8 @@ function showMessage(message, type) {
         uploadInfo.parentNode.insertBefore(messageDiv, uploadInfo.nextSibling);
     }
     
+    if (!autoHide) return;
+
     // Auto-hide after 5 seconds
     setTimeout(() => {
         if (messageDiv.parentNode) {
@@ -270,15 +294,6 @@ function previewFile(file) {
     }
 }
 
-// Enhanced file selection with preview
-if (fileInput) {
-    fileInput.addEventListener('change', function(event) {
-        const file = event.target.files[0];
-        updateFileInputDisplay(file);
-        previewFile(file);
-    });
-}
-
 // Add smooth scrolling for anchor links
 document.querySelectorAll('a[href^="#"]').forEach(anchor => {
     anchor.addEventListener('click', function (e) {
@@ -347,37 +362,24 @@ function showLoadingSpinner(show = true) {
     }
 }
 
+function isAllowedFileName(fileName) {
+    const extensionStart = fileName.lastIndexOf('.');
+    return extensionStart !== -1 && acceptedFileTypes.has(fileName.slice(extensionStart).toLowerCase());
+}
+
 // File validation with detailed feedback
 function validateFile(file) {
     const errors = [];
-    const allowedTypes = {
-        'html': 'text/html',
-        'svg': 'image/svg+xml',
-        'jpg': 'image/jpeg',
-        'jpeg': 'image/jpeg',
-        'png': 'image/png',
-        'gif': 'image/gif',
-        'webp': 'image/webp',
-        'md': 'text/markdown',
-        'txt': 'text/plain'
-    };
-    
-    const fileExtension = file.name.split('.').pop().toLowerCase();
     const maxSize = 10 * 1024 * 1024; // 10MB
     
     // Check file extension
-    if (!Object.keys(allowedTypes).includes(fileExtension)) {
-        errors.push(`File type ".${fileExtension}" is not allowed`);
+    if (!isAllowedFileName(file.name)) {
+        errors.push(`File type for "${file.name}" is not allowed`);
     }
     
     // Check file size
     if (file.size > maxSize) {
         errors.push(`File size (${formatFileSize(file.size)}) exceeds 10MB limit`);
-    }
-    
-    // Check if file is empty
-    if (file.size === 0) {
-        errors.push('File appears to be empty');
     }
     
     return {
@@ -434,7 +436,7 @@ function setupAdvancedDragDrop() {
             const validation = validateFile(files[0]);
             if (validation.valid) {
                 fileInput.files = files;
-                updateFileInputDisplay(files[0]);
+                handleFileSelection();
                 previewFile(files[0]);
             } else {
                 showMessage(validation.errors.join(', '), 'error');
@@ -667,7 +669,7 @@ function handlePaste(event) {
                     // Set the file to the input
                     if (fileInput) {
                         fileInput.files = dt.files;
-                        updateFileInputDisplay(file);
+                        handleFileSelection();
                         previewFile(file);
                         
                         showMessage(`Image pasted successfully: ${fileName}`, 'success');
@@ -703,7 +705,7 @@ function handlePaste(event) {
             if (validation.valid) {
                 if (fileInput) {
                     fileInput.files = files;
-                    updateFileInputDisplay(file);
+                    handleFileSelection();
                     previewFile(file);
                     showMessage(`File pasted successfully: ${file.name}`, 'success');
                 }

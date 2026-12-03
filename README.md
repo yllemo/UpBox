@@ -52,19 +52,13 @@ A beautiful, secure, and modern file upload tool with password protection and da
    ├── index.php
    ├── style.css
    ├── app.js
+   ├── config/
    └── content/ (created automatically)
    ```
 
-3. **Set permissions** (Linux/Mac)
-   ```bash
-   chmod 755 .
-   chmod 777 content  # or create manually with write permissions
-   ```
+3. Give the PHP process write access to `config/` and `content/`.
 
-4. **Configure password** (Edit `index.php` line 6)
-   ```php
-   $password = 'your-secure-password'; // Change this!
-   ```
+4. On a fresh installation, sign in with the initial password `admin123` and change it under **Settings**.
 
 5. **Access your installation**
    - Navigate to `http://yourserver.com/upbox/`
@@ -74,17 +68,16 @@ A beautiful, secure, and modern file upload tool with password protection and da
 ## 🔧 Configuration
 
 ### Password Setup
-Edit the password in `index.php`:
-```php
-$password = 'admin123'; // Change this to your secure password
-```
+UpBox stores the password hash in the local, Git-ignored `config/settings.php`. Change it under
+**Settings** in the app. On upgrade, keep the previous `conf/config.json` in
+place for the first request. UpBox imports the existing settings and removes
+the old file if the PHP process has permission to do so.
 
 ### File Settings
-Customize allowed file types and size limits:
-```php
-$allowedExtensions = ['html', 'svg', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'md', 'txt'];
-$maxFileSize = 10 * 1024 * 1024; // 10MB
-```
+Edit `$allowedExtensions` in `index.php` to change the formats accepted by the
+server and the file picker. Supported web assets include HTML, CSS, JavaScript,
+JSON, web manifests, XML, source maps, WebAssembly, images, and web fonts.
+The default upload limit is 10 MB per file.
 
 ### PHP Configuration
 Ensure your `php.ini` has these settings:
@@ -99,8 +92,9 @@ max_execution_time = 30
 
 ### Basic Upload
 1. **Login** with your password
-2. **Choose a file** or drag & drop
-3. **Click Upload** - files are stored in `/content/`
+2. Select or drop one or more files.
+3. Click **Upload Files**. UpBox saves the files in the current folder.
+   If a file already exists, confirm the replacement or cancel to skip that file.
 4. **Access files** via the generated links
 
 ### Keyboard Shortcuts
