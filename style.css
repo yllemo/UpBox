@@ -1272,3 +1272,100 @@ header h1 {
         font-size: 16px;
     }
 }
+.file-manager-header,
+.file-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.file-manager a {
+    color: #90caf9;
+}
+
+.file-manager-layout {
+    display: grid;
+    grid-template-columns: minmax(12rem, 24%) minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.file-manager-layout aside,
+.file-workspace {
+    min-width: 0;
+    padding: 0.75rem;
+    border: 1px solid #444;
+    border-radius: 0.5rem;
+}
+
+.file-manager-layout aside {
+    max-height: 70vh;
+    overflow: auto;
+}
+
+.file-manager ul {
+    list-style: none;
+    padding-inline-start: 1rem;
+}
+
+.file-manager summary,
+.file-manager button {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.file-manager button {
+    font: inherit;
+    text-align: left;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0.25rem;
+    padding: 0.25rem 0.5rem;
+}
+
+.file-manager button:hover,
+.file-manager button[aria-current="true"],
+.file-toolbar button {
+    background: #303b48;
+}
+
+.file-toolbar button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+#activeFile {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+
+#fileManagerStatus {
+    min-height: 1.5em;
+}
+
+#codeEditor,
+#plainEditor {
+    width: 100%;
+    height: max(24rem, 60vh);
+    margin-top: 0.75rem;
+}
+
+#plainEditor {
+    resize: vertical;
+    background: #1e1e1e;
+    color: #e0e0e0;
+    padding: 0.75rem;
+    font-family: monospace;
+}
+
+@media (max-width: 700px) {
+    .file-manager-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .file-manager-layout aside {
+        max-height: 30vh;
+    }
+}

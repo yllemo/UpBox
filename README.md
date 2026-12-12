@@ -97,7 +97,15 @@ max_execution_time = 30
    If a file already exists, confirm the replacement or cancel to skip that file.
 4. **Access files** via the generated links
 
-### Keyboard Shortcuts
+### File Manager
+
+Open **File Manager** after signing in. Expand folders in the `content/` tree
+and select a file to open or rename it. Supported UTF-8 text files up to 1 MB
+can be edited and saved with **Save** or **Ctrl/Cmd+S**. Monaco loads from
+jsDelivr for syntax highlighting. A plain-text editor is available if Monaco
+cannot load.
+
+### Upload Keyboard Shortcuts
 - `Ctrl + U` - Open file picker
 - `Escape` - Clear file selection
 - `Enter` - Submit upload (when file selected)

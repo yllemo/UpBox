@@ -230,6 +230,11 @@ function uploadResponse($status, $result) {
     exit;
 }
 
+if (isset($_GET['file_api'])) {
+    require __DIR__ . '/file-manager.php';
+    handleFileManager($contentRoot, $allowedExtensions, dirname($configFile) . '/upload.lock');
+}
+
 // Handle one file from the browser's upload queue.
 if (isset($_POST['upload'])) {
     $token = $_POST['upload_token'] ?? '';
@@ -398,6 +403,7 @@ function getBreadcrumbs($currentPath) {
             <header>
                 <h1>📁 File Upload Tool</h1>
                 <div class="header-actions">
+                    <a href="?files=1" class="logout-btn">File Manager</a>
                     <a href="?settings=1" class="logout-btn">⚙️ Settings</a>
                     <a href="?logout" class="logout-btn">Logout</a>
                 </div>
@@ -436,7 +442,30 @@ function getBreadcrumbs($currentPath) {
             </div>
             <?php endif; ?>
             
-            <?php if (!isset($_GET['settings'])): ?>
+            <?php if (isset($_GET['files']) && !isset($_GET['settings'])): ?>
+                <section id="fileManager" class="file-manager" data-token="<?php echo htmlspecialchars($_SESSION['upload_token']); ?>">
+                    <header class="file-manager-header">
+                        <h2>File Manager</h2>
+                        <a href="index.php">Back to uploads</a>
+                    </header>
+                    <p id="fileManagerStatus" role="status"></p>
+                    <div class="file-manager-layout">
+                        <aside aria-label="File explorer">
+                            <strong>content/</strong>
+                            <ul id="fileTree" aria-label="Files and folders"></ul>
+                        </aside>
+                        <div class="file-workspace">
+                            <div class="file-toolbar">
+                                <span id="activeFile">Select a file to open it.</span>
+                                <button type="button" id="renameFile" disabled>Rename</button>
+                                <button type="button" id="saveFile" disabled>Save</button>
+                            </div>
+                            <div id="codeEditor" hidden></div>
+                            <textarea id="plainEditor" aria-label="File contents" spellcheck="false" hidden></textarea>
+                        </div>
+                    </div>
+                </section>
+            <?php elseif (!isset($_GET['settings'])): ?>
             <!-- Upload Section -->
             <div class="upload-section">
                 <h2>Upload Files</h2>
@@ -565,5 +594,8 @@ function getBreadcrumbs($currentPath) {
     </div>
     
     <script src="app.js"></script>
+    <?php if (isset($_SESSION['logged_in'], $_GET['files']) && !isset($_GET['settings'])): ?>
+        <script src="file-manager.js" defer></script>
+    <?php endif; ?>
 </body>
 </html>
